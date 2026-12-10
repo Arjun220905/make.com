@@ -247,3 +247,52 @@ test('relay stops reading an oversized Make acknowledgement and keeps the event 
     assert.deepEqual(queue.stats(), { queued: 1 });
   } finally { queue.close(); }
 });
+
+test('a delayed workspace post-call retry enters the queue once and forwards with a fresh envelope', async t => {
+  const queue = new Queue(':memory:');
+  const at = now - 160 * 60_000;
+  const body = { ...event, event_id: 'synthetic-delayed-post-call', timestamp: new Date(at).toISOString() };
+  const raw = Buffer.from(JSON.stringify(body));
+  const sent = [];
+  const relay = createRelay({ queue, workspaceSecret, relaySecret, webhookUrl: target, now: () => now, fetchImpl: async (_url, options) => {
+    sent.push(JSON.parse(options.body));
+    return new Response('{"received":true}', { status: 202 });
+  } });
+  await new Promise(resolve => relay.server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { await new Promise(resolve => relay.server.close(resolve)); queue.close(); });
+  const url = `http://127.0.0.1:${relay.server.address().port}/events`;
+  const post = () => fetch(url, { method: 'POST', headers: sign(raw, at), body: raw });
+  const first = await post();
+  assert.equal(first.status, 202);
+  assert.equal((await first.json()).duplicate, false);
+  await relay.tick();
+  const retry = await post();
+  assert.equal(retry.status, 202);
+  assert.equal((await retry.json()).duplicate, true);
+  await relay.tick();
+  assert.deepEqual(queue.stats(), { sent: 1 });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].issued_at, Math.floor(now / 1000));
+  assert.equal(sent[0].payload, raw.toString());
+});
+
+test('workspace retry window is limited to eligible signed past events', () => {
+  const threeHours = 3 * 60 * 60_000;
+  const dated = (type, age, event_id) => {
+    const at = now - age;
+    return [
+      Buffer.from(JSON.stringify({ ...event, event: type, bot_event: type, event_id, timestamp: new Date(at).toISOString() })),
+      at
+    ];
+  };
+  const verify = ([raw, at]) => verifyWorkspaceEvent(raw, sign(raw, at), workspaceSecret, now);
+  assert.equal(verify(dated('manifest.completed', threeHours, 'synthetic-manifest')).event_id, 'synthetic-manifest');
+  for (const input of [
+    dated('manifest.completed', threeHours + 1, 'synthetic-manifest'),
+    dated('bot.recording', 300_001, 'synthetic-recording'),
+    dated('transcription.processed', 300_001),
+    dated('transcription.processed', -300_001, 'synthetic-future'),
+  ]) {
+    assert.throws(() => verify(input), error => error.status === 401);
+  }
+});

@@ -4,13 +4,24 @@ export class RejectedEvent extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
+const POST_CALL_RETRY_WINDOW_MS = 3 * 60 * 60_000;
+const RETRIED_POST_CALL_EVENTS = new Set([
+  'bot.done',
+  'audio.processed', 'audio.failed', 'audio.skipped',
+  'video.processed', 'video.failed',
+  'transcription.processed', 'transcription.failed', 'transcription.skipped', 'transcription.not_required',
+  'manifest.completed', 'manifest.failed', 'manifest.skipped',
+]);
+
 export function verifyWorkspaceEvent(raw, headers, secret, now = Date.now(), tolerance = 300_000) {
   const signature = headers['x-meetstream-signature'];
   if (typeof signature !== 'string' || !/^sha256=[a-fA-F0-9]{64}$(?![\s\S])/.test(signature)) throw new RejectedEvent(401, 'Invalid signature');
   const expected = createHmac('sha256', secret).update(raw).digest();
   if (!timingSafeEqual(expected, Buffer.from(signature.slice(7), 'hex'))) throw new RejectedEvent(401, 'Invalid signature');
   const timestamp = headers['x-meetstream-timestamp'];
-  if (typeof timestamp !== 'string' || !Number.isFinite(Date.parse(timestamp)) || Math.abs(now - Date.parse(timestamp)) > tolerance) throw new RejectedEvent(401, 'Invalid delivery timestamp');
+  const time = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN;
+  const age = now - time;
+  if (!Number.isFinite(time) || age < -tolerance || age > Math.max(tolerance, POST_CALL_RETRY_WINDOW_MS)) throw new RejectedEvent(401, 'Invalid delivery timestamp');
   let event;
   try { event = JSON.parse(raw.toString('utf8')); } catch { throw new RejectedEvent(400, 'Invalid JSON'); }
   if (!event || Array.isArray(event) || typeof event !== 'object') throw new RejectedEvent(400, 'Invalid event');
@@ -20,7 +31,10 @@ export function verifyWorkspaceEvent(raw, headers, secret, now = Date.now(), tol
   if (typeof name !== 'string' || !/^[a-z][a-z0-9_.]{0,100}$(?![\s\S])/.test(name)) throw new RejectedEvent(400, 'Invalid event name');
   // The header is unsigned. Require a timestamp inside the signed body too.
   if (typeof event.timestamp !== 'string' || !Number.isFinite(Date.parse(event.timestamp))) throw new RejectedEvent(400, 'Invalid or missing signed event timestamp');
-  if (Date.parse(event.timestamp) !== Date.parse(timestamp)) throw new RejectedEvent(401, 'Delivery timestamp does not match signed event');
+  if (Date.parse(event.timestamp) !== time) throw new RejectedEvent(401, 'Delivery timestamp does not match signed event');
+  // Automatic post-call retries retain the original signed event time and ID.
+  const retryablePostCall = RETRIED_POST_CALL_EVENTS.has(name) && typeof event.event_id === 'string' && Boolean(event.event_id.trim());
+  if (age > tolerance && !retryablePostCall) throw new RejectedEvent(401, 'Invalid delivery timestamp');
   return event;
 }
 
