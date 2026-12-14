@@ -14,6 +14,7 @@ MeetStream signs the raw bytes of workspace-webhook requests. Make documents par
 | `MEETSTREAM_WEBHOOK_SECRET` | MeetStream workspace endpoint signing secret |
 | `MAKE_RELAY_SECRET` | Same random signing key entered in the Make webhook |
 | `MAKE_WEBHOOK_URL` | Generated URL on `hook.eu1/eu2/us1/us2.make.com` |
+| `MAKE_WEBHOOK_API_KEY` | Optional. Use the key configured on this destination webhook, **not** your Make account token or the relay signing key. Leave unset unless the destination requires API-key authentication. |
 | `RELAY_DB` | Persistent writable SQLite path; default `.local/relay/events.sqlite` |
 | `RELAY_HOST` | Default `127.0.0.1`; use `0.0.0.0` inside a container |
 | `RELAY_PORT` | Default 3333 |
@@ -21,6 +22,8 @@ MeetStream signs the raw bytes of workspace-webhook requests. Make documents par
 5. Run `npm run relay`, or deploy the supplied Dockerfile/Compose configuration after provisioning the secrets. Persist the database volume; an ephemeral container filesystem loses queued events and deduplication history.
 6. Subscribe in MeetStream to `transcription.processed`, `video.processed`, `bot.done`, and all ending events: `bot.stopped`, `bot.kicked`, `bot.denied`, `bot.notallowed`, `bot.failed`. Subscribe to additional lifecycle events you need. Live transcript chunks use a separate webhook and are outside this relay's intended traffic volume.
 7. Send a signed synthetic event, verify the 202 acknowledgement, trigger a dashboard **RESEND**, and confirm there is no second queued delivery. Then test a Make outage and recovery. Keep the corresponding execution references for review.
+
+For a key-protected Make destination, the relay adds `x-make-apikey` only on the outbound HTTPS request to the configured webhook. It does not put the key in the event or signed envelope and does not follow redirects. Without the setting, the header is omitted. This authenticates the relay **to Make**; the incoming MeetStream signature, envelope check, and required Make acknowledgement are unchanged. A 202 from the relay’s own `/events` endpoint means queued, not delivered. Confirm a matching Make execution and the relay’s `sent` receipt before reporting a successful hosted delivery.
 
 There is no automatic attach/delete API in the documented MeetStream contract. Register the relay endpoint once, and edit that existing endpoint when changing the URL. Do not create another on every scenario edit. On uninstall, disable/delete the MeetStream dashboard endpoint, stop the relay, and delete the Make webhook after its scenario is disabled.
 

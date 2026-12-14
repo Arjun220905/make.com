@@ -216,6 +216,59 @@ test('relay retries delivery failures, honors Retry-After, and signs each retry 
   } finally { queue.close(); }
 });
 
+test('optional Make webhook API key goes only to the configured destination; envelope and logs stay key-free', async () => {
+  const marker = 'fixture-header-marker-ONLY';
+  for (const key of [marker, undefined, '']) {
+    const queue = new Queue(':memory:');
+    const calls = [], logs = [];
+    const relay = createRelay({ queue, workspaceSecret, relaySecret, webhookUrl: target, webhookApiKey: key, now: () => now, report: entry => logs.push(entry),
+      fetchImpl: async (url, options) => {
+        calls.push({ url, options });
+        return new Response('{"received":true}', { status: 202 });
+      }
+    });
+    try {
+      queue.enqueue(event, Buffer.from(JSON.stringify(event)), now);
+      await relay.tick();
+      assert.deepEqual(queue.stats(), { sent: 1 });
+      assert.equal(calls.length, 1);
+      const [{ url, options }] = calls;
+      assert.equal(url, target);
+      assert.equal(options.redirect, 'error');
+      assert.deepEqual(options.headers, { 'Content-Type': 'application/json', ...(key ? { 'x-make-apikey': marker } : {}) });
+      assert(!options.body.includes(marker));
+      assert.deepEqual(JSON.parse(JSON.parse(options.body).payload), event);
+      assert(!JSON.stringify(logs).includes(marker));
+    } finally { queue.close(); }
+  }
+});
+
+test('protected Make destination refuses redirect and never persists or reports echoed key', async () => {
+  const marker = 'fixture-header-marker-ONLY', queue = new Queue(':memory:');
+  const calls = [], logs = [];
+  const relay = createRelay({ queue, workspaceSecret, relaySecret, webhookUrl: target, webhookApiKey: marker, now: () => now, report: entry => logs.push(entry),
+    fetchImpl: async (url, options) => {
+      calls.push({ url, redirect: options.redirect });
+      return new Response(marker, { status: 307, headers: { location: 'https://elsewhere.invalid/' } });
+    }
+  });
+  try {
+    queue.enqueue(event, Buffer.from(JSON.stringify(event)), now);
+    await relay.tick();
+    assert.deepEqual(calls, [{ url: target, redirect: 'error' }]);
+    assert.deepEqual(queue.stats(), { dead: 1 });
+    assert(!JSON.stringify(logs).includes(marker));
+    assert(!JSON.stringify(queue.db.prepare('SELECT * FROM events').all()).includes(marker));
+  } finally { queue.close(); }
+});
+
+test('malformed Make webhook API key fails startup without revealing its value', () => {
+  for (const key of [' fixture-marker', 'fixture-marker\n']) {
+    assert.throws(() => createRelay({ workspaceSecret, relaySecret, webhookUrl: target, webhookApiKey: key }),
+      error => /MAKE_WEBHOOK_API_KEY/.test(error.message) && !error.message.includes('fixture-marker'));
+  }
+});
+
 test('relay preserves rejected acknowledgements and permanent failures', async () => {
   for (const [status, body, expected] of [[200, 'Accepted', 'queued'], [202, '{}', 'queued'], [401, '{}', 'dead'], [404, '{}', 'dead'], [503, '{}', 'queued']]) {
     const queue = new Queue(':memory:');

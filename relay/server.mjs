@@ -20,9 +20,13 @@ async function acknowledged(response) {
   catch { return false; }
 }
 
-export function createRelay({ queue, workspaceSecret, relaySecret, webhookUrl, fetchImpl = fetch, maxBodyBytes = 256 * 1024, now = Date.now, report = () => {} }) {
+export function createRelay({ queue, workspaceSecret, relaySecret, webhookUrl, webhookApiKey = '', fetchImpl = fetch, maxBodyBytes = 256 * 1024, now = Date.now, report = () => {} }) {
   if (typeof workspaceSecret !== 'string' || workspaceSecret.length < 16 || typeof relaySecret !== 'string' || relaySecret.length < 32) throw new Error('Workspace and relay signing secrets are required');
   const target = makeWebhookUrl(webhookUrl);
+  if (typeof webhookApiKey !== 'string' || /[^ -~]/.test(webhookApiKey) || webhookApiKey.trim() !== webhookApiKey) {
+    throw new Error('MAKE_WEBHOOK_API_KEY must be a printable HTTP header value without surrounding whitespace');
+  }
+  const destinationHeaders = { 'Content-Type': 'application/json', ...(webhookApiKey ? { 'x-make-apikey': webhookApiKey } : {}) };
   let processing = false;
   let active = 0;
   const server = http.createServer(async (req, res) => {
@@ -63,7 +67,7 @@ export function createRelay({ queue, workspaceSecret, relaySecret, webhookUrl, f
       const row = queue.claim(now());
       if (!row) return;
       try {
-        const response = await fetchImpl(target, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(envelope(row, relaySecret, now())), redirect: 'error', signal: AbortSignal.timeout(15_000) });
+        const response = await fetchImpl(target, { method: 'POST', headers: destinationHeaders, body: JSON.stringify(envelope(row, relaySecret, now())), redirect: 'error', signal: AbortSignal.timeout(15_000) });
         const status = response.status;
         const after = response.headers.get('retry-after');
         // Make can return a 2xx HTML warning when a hook is inactive. Require
@@ -97,7 +101,7 @@ export function createRelay({ queue, workspaceSecret, relaySecret, webhookUrl, f
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const queue = new Queue(process.env.RELAY_DB || path.resolve('.local/relay/events.sqlite'));
-  const relay = createRelay({ queue, workspaceSecret: process.env.MEETSTREAM_WEBHOOK_SECRET, relaySecret: process.env.MAKE_RELAY_SECRET, webhookUrl: process.env.MAKE_WEBHOOK_URL, report: entry => console.log(JSON.stringify(entry)) });
+  const relay = createRelay({ queue, workspaceSecret: process.env.MEETSTREAM_WEBHOOK_SECRET, relaySecret: process.env.MAKE_RELAY_SECRET, webhookUrl: process.env.MAKE_WEBHOOK_URL, webhookApiKey: process.env.MAKE_WEBHOOK_API_KEY, report: entry => console.log(JSON.stringify(entry)) });
   const port = Number(process.env.RELAY_PORT || 3333);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('RELAY_PORT must be a valid port');
   relay.server.listen(port, process.env.RELAY_HOST || '127.0.0.1', () => console.log(`MeetStream relay listening on port ${port}`));
