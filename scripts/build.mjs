@@ -17,7 +17,7 @@ const field = (name, label, type = 'text', extra = {}) => {
 const id = (name, label) => field(name, label, 'text', { required: true, validate: { min: 1, max: 256, pattern: '^(?!\\.{1,2}$)(?=[^\\r\\n]*\\S)[^\\r\\n]+$' } });
 const json = (name, label, extra = {}) => field(name, label, 'text', { default: '{}', multiline: true, validate: { pattern: '^\\s*\\{[\\s\\S]*\\}\\s*$' }, ...extra });
 const date = (name, label) => field(name, label, 'date');
-const key = field('deduplicationKey', 'Deduplication Key', 'text', { required: true, validate: { min: 1, max: 2000, pattern: '^[\\x20-\\x7E]+$' }, help: 'Use one stable key per logical meeting, such as a calendar ID plus event occurrence ID. Reuse it on retries. Serialize creation: simultaneous first calls can create duplicates.' });
+const key = field('deduplicationKey', 'Deduplication Key', 'text', { required: true, validate: { min: 1, max: 2000, pattern: '^[\\x20-\\x7E]+$' }, help: 'Use one stable key per logical meeting, such as a calendar ID plus event occurrence ID. Serialize requests and reuse this key on retries. Do not generate a new key to recover a failed create.' });
 const select = (name, label, values, defaultValue) => field(name, label, 'select', { required: true, default: defaultValue, options: values.map(value => ({ label: value, value })) });
 const botInterface = [field('bot_id', 'Bot ID'), field('transcript_id', 'Transcript ID'), field('meeting_url', 'Meeting URL'), field('status', 'Status'), date('join_at', 'Join At'), field('replayed', 'Replayed', 'boolean')];
 const botSample = { bot_id: 'bot-example', transcript_id: 'transcript-example', meeting_url: 'https://meet.google.com/example-only', status: 'Scheduled', join_at: '2026-10-20T06:04:00.000Z', replayed: false };
@@ -62,7 +62,13 @@ module('createBot', 'Create a Bot', 'Creates or schedules a meeting bot with a s
     live_transcription_required: { webhook_url: '{{parameters.liveWebhookUrl}}' }
   } },
   body: "{{omit(temp.request, if(parameters.joinAt, '', 'join_at'), if(parameters.callbackUrl, '', 'callback_url'), if(parameters.transcriptionMode == 'none', 'recording_config', ''), if(parameters.transcriptionMode == 'live', '', 'live_transcription_required'), if(length(keys(parseJSON(ifempty(parameters.customAttributes, '{}')))) == 0, 'custom_attributes', ''))}}",
-  response: { output: { bot_id: '{{body.bot_id}}', transcript_id: '{{body.transcript_id}}', meeting_url: '{{body.meeting_url}}', status: '{{body.status}}', join_at: "{{if(body.join_at, parseDate(body.join_at, 'YYYY-MM-DDTHH:mm:ss.SSSZ'), null)}}", replayed: '{{statusCode == 200}}' } }
+  response: {
+    // Override only Create's 409; keep the other base errors on engines that replace the whole map.
+    error: { ...baseErrors, '409': {
+      type: 'DataError',
+      message: "[409] {{if(get(body, 'error') == 'deduplication_key already bound to a different meeting', 'This key belongs to a different meeting. Do not retry. Check the meeting URL and key mapping.', if(get(headers, 'retry-after') == '2', 'Another create with this key is still saving. Wait at least 2 seconds, then retry once with the same request body and the same deduplication key. If it is still pending, stop and inspect the original attempt.', 'Unrecognized create conflict. Do not retry. Check the meeting URL, key mapping and bot configuration.'))}}"
+    } },
+    output: { bot_id: '{{body.bot_id}}', transcript_id: '{{body.transcript_id}}', meeting_url: '{{body.meeting_url}}', status: '{{body.status}}', join_at: "{{if(body.join_at, parseDate(body.join_at, 'YYYY-MM-DDTHH:mm:ss.SSSZ'), null)}}", replayed: '{{statusCode == 200}}' } }
 }, botInterface, botSample);
 
 module('getBot', 'Get a Bot', 'Retrieves bot details and current status.', [id('botId', 'Bot ID')], {

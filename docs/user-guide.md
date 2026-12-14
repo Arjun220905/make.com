@@ -14,7 +14,9 @@ Create a **MeetStream API Key** connection. Get the key from [MeetStream API key
 
 ### Create a Bot
 
-Enter a supported HTTPS meeting URL, the bot name, and a **Deduplication Key**. The key is required: use one printable ASCII value, up to 2,000 characters, for a logical meeting. Reuse it for retries; generate a different key for a different meeting. Reusing a key against a different URL returns 409. Keys do not expire. Serialize first creates: MeetStream's lookup is not an atomic lock and can fail open.
+Enter a supported HTTPS meeting URL, the bot name, and a **Deduplication Key**. The key is required: use one printable ASCII value, up to 2,000 characters, for a logical meeting. Reuse it for retries; generate a different key for a different meeting. Reusing a key against a different URL returns 409. Keys do not expire. Serialize creates and retries.
+
+If Create a Bot returns 409 with `Retry-After: 2`, the original keyed create may still be saving. Wait at least two seconds, then make **one** manual retry with the original body, meeting URL and deduplication key. If it is still pending, stop and inspect the original attempt. Never regenerate a key to get around a conflict. If the key belongs to a different meeting, fix the mapping rather than retrying. Other 409s are not a signal to replay. See [MeetStream’s create error reference](https://docs.meetstream.ai/guides/reference/bot-status-and-error-codes).
 
 Leave **Join At** blank to join immediately, or map a future date/time with a timezone. Make formats it as UTC. **Record Video** defaults to off for new bots. Enable it when you need a video recording. MeetStream usage/credits and meeting access policies apply.
 
@@ -83,7 +85,7 @@ The relay verifies the workspace signature, queues accepted events durably, and 
 | 400 | Check meeting URL, recording JSON, and future Join At; fix before retrying |
 | 401/403 | Check key, ownership, permissions, and credits; do not retry unchanged credentials |
 | 404 | Verify the resource ID and endpoint support. For Summary, an existing bot does not prove the route or summary is available; do not blindly retry |
-| 409 | Resolve deduplication conflict or disabled transcription |
+| 409 | Create: follow the specific pending-key or conflict message above. Other modules: inspect the bot state or transcription configuration. |
 | 429 | Read Retry-After; check throttling or signed-in bot availability |
 | 5xx / timeout | Retry reads with a finite budget; preserve the key when retrying bot creation |
 | 507 | Idempotency replay; do not automatically retry this status |

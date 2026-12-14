@@ -29,7 +29,7 @@
       "max": 2000,
       "pattern": "^[\\x20-\\x7E]+$(?![\\s\\S])"
     },
-    "help": "Use one stable key per logical meeting, such as a calendar ID plus event occurrence ID. Reuse it on retries. Serialize creation: simultaneous first calls can create duplicates."
+    "help": "Use one stable key per logical meeting, such as a calendar ID plus event occurrence ID. Serialize requests and reuse this key on retries. Do not generate a new key to recover a failed create."
   },
   {
     "name": "joinAt",

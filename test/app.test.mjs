@@ -53,6 +53,54 @@ test('native deduplication replays HTTP 200 and refuses HTTP 507', async () => {
   await assert.rejects(run('createBot', input, { bot_id: 'same-bot' }, 507), error => error.type === 'DataError' && /Do not retry/.test(error.message));
 });
 
+test('Create a Bot: pending 409 gives bounded same-key guidance; manual replay preserves the bot and null transcript', async () => {
+  const input = { meetingLink: 'https://meet.google.com/example-only', deduplicationKey: 'calendar:occurrence' };
+  const bodies = [];
+  const options = { fetchImpl: async (_, request) => {
+    bodies.push(request.body);
+    assert.equal(request.headers['Idempotency-Key'], undefined);
+    return bodies.length === 1
+      ? new Response('null', { status: 409, headers: { 'Retry-After': '2' } })
+      : new Response(JSON.stringify({ bot_id: 'original-bot', transcript_id: null, meeting_url: input.meetingLink }));
+  } };
+  await assert.rejects(run('createBot', input, null, 409, options), error => {
+    assert.equal(error.type, 'DataError');
+    assert.match(error.message, /wait at least 2 seconds/i);
+    assert.match(error.message, /retry once.*same request body.*same deduplication key/i);
+    return true;
+  });
+  assert.equal(bodies.length, 1, 'no automatic retry');
+  const replay = await run('createBot', input, null, 200, options);
+  assert.deepEqual(bodies, [bodies[0], bodies[0]]);
+  assert.equal(JSON.parse(bodies[0]).deduplication_key, input.deduplicationKey);
+  assert.equal(replay.bot_id, 'original-bot');
+  assert.equal(replay.transcript_id, null);
+  assert.equal(replay.replayed, true);
+});
+
+test('Create a Bot: different meeting and unrecognized 409s stop; other modules never inherit Create replay guidance', async () => {
+  const create = { meetingLink: 'https://meet.google.com/example-only', deduplicationKey: 'calendar:occurrence' };
+  for (const [name, inputs, body, headers, expected] of [
+    ['createBot', create, { error: 'deduplication_key already bound to a different meeting', existing_meeting_url: secret }, {}, /different meeting/i],
+    ['createBot', create, { error: 'deduplication_key already bound to a different meeting' }, { 'Retry-After': '2' }, /different meeting/i],
+    ['createBot', create, {}, {}, /do not retry/i],
+    ['createBot', create, { message: secret }, { 'Retry-After': '20' }, /do not retry/i],
+    ['getTranscript', { transcriptId: 'fixture' }, {}, { 'Retry-After': '2' }, /transcription/i]
+  ]) {
+    let requests = 0;
+    await assert.rejects(run(name, inputs, null, 409, { fetchImpl: async () => {
+      requests++;
+      return new Response(JSON.stringify(body), { status: 409, headers });
+    } }), error => {
+      assert.equal(error.type, 'DataError');
+      assert.match(error.message, expected);
+      assert.doesNotMatch(error.message, /retry once|wait at least 2|synthetic-test-credential/i);
+      return true;
+    });
+    assert.equal(requests, 1);
+  }
+});
+
 test('invalid mapped inputs are rejected before requests', async () => {
   let requests = 0;
   for (const [name, input] of [

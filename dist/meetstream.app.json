@@ -209,7 +209,7 @@
             "max": 2000,
             "pattern": "^[\\x20-\\x7E]+$(?![\\s\\S])"
           },
-          "help": "Use one stable key per logical meeting, such as a calendar ID plus event occurrence ID. Reuse it on retries. Serialize creation: simultaneous first calls can create duplicates."
+          "help": "Use one stable key per logical meeting, such as a calendar ID plus event occurrence ID. Serialize requests and reuse this key on retries. Do not generate a new key to recover a failed create."
         },
         {
           "name": "joinAt",
@@ -457,6 +457,37 @@
         },
         "body": "{{omit(temp.request, if(parameters.joinAt, '', 'join_at'), if(parameters.callbackUrl, '', 'callback_url'), if(parameters.transcriptionMode == 'none', 'recording_config', ''), if(parameters.transcriptionMode == 'live', '', 'live_transcription_required'), if(length(keys(parseJSON(ifempty(parameters.customAttributes, '{}')))) == 0, 'custom_attributes', ''))}}",
         "response": {
+          "error": {
+            "400": {
+              "type": "DataError",
+              "message": "[400] Check the meeting URL, options, and scheduled join time. Scheduled times must be in the future."
+            },
+            "401": {
+              "type": "InvalidAccessTokenError",
+              "message": "[401] Update the API key in your MeetStream connection."
+            },
+            "403": {
+              "type": "DataError",
+              "message": "[403] Check your MeetStream API key, account permissions, credits, and resource ownership. This can be a resource or credit restriction even when the connection is valid."
+            },
+            "404": {
+              "type": "DataError",
+              "message": "[404] The resource was not found or the artifact is not ready. Verify the ID and wait for the corresponding processed event."
+            },
+            "409": {
+              "type": "DataError",
+              "message": "[409] {{if(get(body, 'error') == 'deduplication_key already bound to a different meeting', 'This key belongs to a different meeting. Do not retry. Check the meeting URL and key mapping.', if(get(headers, 'retry-after') == '2', 'Another create with this key is still saving. Wait at least 2 seconds, then retry once with the same request body and the same deduplication key. If it is still pending, stop and inspect the original attempt.', 'Unrecognized create conflict. Do not retry. Check the meeting URL, key mapping and bot configuration.'))}}"
+            },
+            "429": {
+              "type": "RateLimitError",
+              "message": "[429] MeetStream is throttling requests or has no available signed-in login. Retry-After: {{ifempty(get(headers, 'retry-after'), 'not supplied')}}. Use a bounded retry policy and check signed-in bot capacity."
+            },
+            "507": {
+              "type": "DataError",
+              "message": "[507] MeetStream returned an Idempotency-Key replay. Do not retry it. Use Create a Bot with a Deduplication Key for native Make replay handling."
+            },
+            "message": "[{{statusCode}}] MeetStream could not complete this request. Check the module inputs and service status."
+          },
           "output": {
             "bot_id": "{{body.bot_id}}",
             "transcript_id": "{{body.transcript_id}}",

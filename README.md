@@ -37,7 +37,7 @@ Edit module/webhook definitions in `scripts/build.mjs`, scenario definitions in 
 | Make an API Call | Required universal module; fixed MeetStream host and blocked redirects |
 | Watch Meeting Events | Dedicated webhook accepting signed envelopes from the verification relay |
 
-The native create module deliberately uses `deduplication_key` instead of `Idempotency-Key`: MeetStream returns HTTP 200 for the former's replay, while the latter returns HTTP 507, which Make treats as an error. Parallel first requests can still produce duplicate bots. Serialize creates and retries.
+The native create module deliberately uses `deduplication_key` instead of `Idempotency-Key`: MeetStream returns HTTP 200 for the former's replay, while the latter returns HTTP 507, which Make treats as an error. Serialize creates and retries. A Create 409 with `Retry-After: 2` can mean the original request is still saving; follow the [Create a Bot recovery guidance](docs/user-guide.md#create-a-bot).
 
 ## Deployment and operation
 

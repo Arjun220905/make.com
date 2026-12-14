@@ -7,7 +7,7 @@ Reused references: `nodes/MeetStream/MeetStream.node.ts`, `credentials/MeetStrea
 | Make module | Method and endpoint | Automated evidence |
 |---|---|---|
 | Connection | GET `/api/v1/bots` | Native schema, key validation, host restriction |
-| Create a Bot | POST `/api/v1/bots/create_bot` | JSON payload, defaults, optional omissions, live required fields, input validation, HTTP 200 replay / 507 refusal |
+| Create a Bot | POST `/api/v1/bots/create_bot` | JSON payload, defaults, optional omissions, live required fields, input validation, pending-key vs permanent 409, same-body HTTP 200 replay with original bot and null transcript, 507 refusal |
 | Get a Bot | GET `/api/v1/bots/{bot_id}/detail` | PascalCase API fields normalized, dates, absent values, fixture HTTP request |
 | List Transcriptions | GET `/api/v1/bots/{bot_id}/transcriptions` | Limit, one bundle per job, date conversion |
 | Get Latest Successful Transcription | GET `/api/v1/bots/{bot_id}/transcriptions` | Latest successful run selected independently of input array order, failed/processing runs skipped |
